@@ -1,0 +1,4 @@
+# Optional voice packages (Jarvis also includes built-in Windows SAPI & text fallbacks)
+pyttsx3>=2.90
+SpeechRecognition>=3.10.0
+PyAudio>=0.2.14

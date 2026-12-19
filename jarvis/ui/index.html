@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#00e5ff" />
+  <title>J.A.R.V.I.S. — Tactical HUD</title>
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="hud-grid">
+    <!-- Top Header -->
+    <header class="hud-header">
+      <div class="brand">
+        <span class="pulse-dot" id="statusDot"></span>
+        <div>
+          <h1>J.A.R.V.I.S.</h1>
+          <p class="subtitle">JUST A RATHER VERY INTELLIGENT SYSTEM</p>
+        </div>
+      </div>
+
+      <div class="header-telemetry">
+        <button class="mini-btn install-btn" id="installBtn" hidden>INSTALL DESKTOP APP</button>
+        <div class="pill" id="modePill">MODE: OFFLINE PWA</div>
+        <div class="pill" id="dictationPill">DICTATION: OFF</div>
+        <div class="pill" id="lockPill">SECURITY: UNLOCKED</div>
+        <div class="clock" id="hudClock">--:--:--</div>
+      </div>
+    </header>
+
+    <!-- Left Panel: Quick Actions & Security -->
+    <aside class="panel left-panel">
+      <section class="card">
+        <h2>QUICK PROTOCOLS</h2>
+        <div class="btn-grid">
+          <button class="hud-btn" data-cmd="preview organize">Preview Organize Folder</button>
+          <button class="hud-btn" data-cmd="organize folder">Organize Local Folder</button>
+          <button class="hud-btn" data-cmd="what time is it">Check Local Time</button>
+          <button class="hud-btn" data-cmd="what is the date">Check Today's Date</button>
+          <button class="hud-btn accent" id="dictationBtn">Start Dictation</button>
+          <button class="hud-btn" data-cmd="clear">Clear Transcript</button>
+          <button class="hud-btn" data-cmd="help">System Help</button>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>SECURITY ACCESS</h2>
+        <div class="security-controls">
+          <input type="password" id="pinInput" placeholder="Enter PIN to unlock..." autocomplete="off" />
+          <div class="sec-btn-row">
+            <button class="hud-btn" id="unlockBtn">Unlock</button>
+            <button class="hud-btn warn" id="lockBtn">Lock System</button>
+          </div>
+        </div>
+      </section>
+    </aside>
+
+    <!-- Center Panel: Arc Reactor Core & Command Console -->
+    <main class="panel center-panel">
+      <div class="reactor-stage" id="reactorStage" data-state="idle">
+        <div class="ring ring-outer"></div>
+        <div class="ring ring-mid"></div>
+        <div class="ring ring-inner"></div>
+        <div class="reactor-core">
+          <span class="core-label" id="coreLabel">STANDBY</span>
+        </div>
+      </div>
+
+      <div class="transcript" id="transcript" aria-live="polite">
+        <div class="msg jarvis">
+          <span class="tag">J.A.R.V.I.S.</span>
+          <p>HUD interface online. Speak into your microphone or type a command below.</p>
+        </div>
+      </div>
+
+      <form class="command-bar" id="commandForm">
+        <button type="button" class="mic-btn" id="micBtn" title="Listen via Microphone">
+          <span class="mic-icon">🎙</span>
+          <span id="micBtnText">SPEAK</span>
+        </button>
+        <input
+          type="text"
+          id="commandInput"
+          placeholder="Type a command (e.g. 'open notepad and type hello', 'preview organize downloads')..."
+          autocomplete="off"
+        />
+        <label class="tts-toggle" title="Speak replies aloud">
+          <input type="checkbox" id="speakToggle" checked />
+          <span>VOICE OUT</span>
+        </label>
+        <button type="submit" class="send-btn">EXECUTE</button>
+      </form>
+    </main>
+
+    <!-- Right Panel: Live Audit Feed -->
+    <aside class="panel right-panel">
+      <section class="card full-height">
+        <div class="card-head">
+          <h2>SECURITY AUDIT LOG</h2>
+          <button class="mini-btn" id="refreshAuditBtn">REFRESH</button>
+        </div>
+        <div class="audit-feed" id="auditFeed">
+          <div class="audit-empty">No audit events recorded yet.</div>
+        </div>
+      </section>
+    </aside>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>
