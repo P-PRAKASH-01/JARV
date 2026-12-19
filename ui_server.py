@@ -106,6 +106,10 @@ def make_handler(hub: JarvisHub) -> type[BaseHTTPRequestHandler]:
                 self._serve_file(UI_DIR / "sw.js", "application/javascript; charset=utf-8")
             elif self.path == "/icon.svg":
                 self._serve_file(UI_DIR / "icon.svg", "image/svg+xml; charset=utf-8")
+            elif self.path == "/icon-192.png":
+                self._serve_file(UI_DIR / "icon-192.png", "image/png")
+            elif self.path == "/icon-512.png":
+                self._serve_file(UI_DIR / "icon-512.png", "image/png")
             elif self.path == "/api/status":
                 self._send_json(hub.status_payload())
             else:

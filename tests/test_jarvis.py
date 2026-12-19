@@ -259,8 +259,14 @@ class TestHudServer(unittest.TestCase):
                     self.assertEqual(resp.status, 200)
                     self.assertIn("<svg", resp.read().decode("utf-8"))
 
+                for icon_name in ("icon-192.png", "icon-512.png"):
+                    with urllib.request.urlopen(f"http://127.0.0.1:{port}/{icon_name}") as resp:
+                        self.assertEqual(resp.status, 200)
+                        self.assertTrue(resp.read().startswith(b"\x89PNG"))
+
                 app_js = (Path(__file__).resolve().parents[1] / "jarvis" / "ui" / "app.js").read_text(encoding="utf-8")
                 self.assertNotIn("/api/", app_js)
+                self.assertIn("whisper-tiny.en", app_js)
 
                 vercel_cfg = json.loads(
                     (Path(__file__).resolve().parents[1] / "vercel.json").read_text(encoding="utf-8")

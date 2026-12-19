@@ -1,12 +1,15 @@
-"""Voice and text input listener for Jarvis with wake-word support."""
+"""Voice and text input listener for Jarvis with Whisper, Google STT, and wake-word support."""
 
 from __future__ import annotations
 
+import io
+import os
+import tempfile
 from typing import Optional
 
 
 class Listener:
-    """Listens via microphone (SpeechRecognition) or falls back to keyboard input."""
+    """Listens via microphone (faster-whisper or Google STT) or falls back to keyboard input."""
 
     def __init__(
         self,
@@ -16,14 +19,20 @@ class Listener:
         listen_timeout: int = 8,
         phrase_time_limit: int = 20,
         pause_threshold: float = 1.0,
+        stt_backend: str = "auto",
+        whisper_model: str = "base.en",
     ) -> None:
         self.wake_word = wake_word.lower().strip()
         self.voice_mode = voice_mode
         self.language = language
         self.listen_timeout = listen_timeout
         self.phrase_time_limit = phrase_time_limit
+        self.stt_backend = stt_backend
+        self.whisper_model_name = whisper_model
         self._recognizer = None
         self._microphone = None
+        self._whisper_model = None
+        self._active_stt = "none"
 
         if voice_mode:
             try:
@@ -40,12 +49,33 @@ class Listener:
                 with self._microphone as source:
                     print("[Voice] Calibrating microphone for ambient noise...")
                     self._recognizer.adjust_for_ambient_noise(source, duration=0.8)
+
+                self._init_stt_backend(stt_backend, whisper_model)
             except Exception as exc:
                 print(
                     f"[Notice] Microphone voice input unavailable ({exc}). "
                     "Falling back to text mode."
                 )
                 self.voice_mode = False
+
+    def _init_stt_backend(self, requested: str, model_name: str) -> None:
+        if requested in {"auto", "whisper"}:
+            try:
+                from faster_whisper import WhisperModel  # type: ignore
+
+                print(f"[Voice] Loading local Whisper model '{model_name}' (offline)...")
+                self._whisper_model = WhisperModel(model_name, device="cpu", compute_type="int8")
+                self._active_stt = "whisper"
+                print("[Voice] Offline Whisper STT ready.")
+                return
+            except Exception as exc:
+                if requested == "whisper":
+                    print(f"[Notice] Whisper unavailable ({exc}). Falling back to Google STT.")
+        self._active_stt = "google"
+
+    @property
+    def active_stt(self) -> str:
+        return self._active_stt
 
     def listen(self, require_wake_word: bool = False) -> Optional[str]:
         """Capture a command string from mic or stdin. Returns None on EOF/silence."""
@@ -75,6 +105,27 @@ class Listener:
         except (EOFError, KeyboardInterrupt):
             return None
 
+    def _transcribe_whisper(self, audio) -> str:
+        assert self._whisper_model is not None
+        wav_bytes = audio.get_wav_data(convert_rate=16000, convert_width=2)
+        with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tmp:
+            tmp.write(wav_bytes)
+            tmp_path = tmp.name
+        try:
+            lang_code = self.language.split("-")[0] if self.language else "en"
+            segments, _ = self._whisper_model.transcribe(
+                tmp_path,
+                language=lang_code,
+                beam_size=5,
+                vad_filter=True,
+            )
+            return " ".join(seg.text.strip() for seg in segments).strip()
+        finally:
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
+
     def _listen_mic(self) -> Optional[str]:
         import speech_recognition as sr  # type: ignore
 
@@ -87,6 +138,14 @@ class Listener:
                     timeout=self.listen_timeout,
                     phrase_time_limit=self.phrase_time_limit,
                 )
+                if self._active_stt == "whisper" and self._whisper_model is not None:
+                    text = self._transcribe_whisper(audio)
+                    if not text:
+                        print("[Voice] Didn't catch that. Please speak again.")
+                        return ""
+                    print(f"You (whisper): {text}")
+                    return text
+
                 text = self._recognizer.recognize_google(audio, language=self.language)
                 print(f"You (voice): {text}")
                 return text

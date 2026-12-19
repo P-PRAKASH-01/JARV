@@ -4,9 +4,14 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="theme-color" content="#00e5ff" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="J.A.R.V.I.S." />
   <title>J.A.R.V.I.S. — Tactical HUD</title>
   <link rel="manifest" href="/manifest.webmanifest" />
   <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+  <link rel="apple-touch-icon" href="/icon-192.png" />
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
@@ -23,6 +28,8 @@
 
       <div class="header-telemetry">
         <button class="mini-btn install-btn" id="installBtn" hidden>INSTALL DESKTOP APP</button>
+        <button class="mini-btn update-btn" id="updateBtn" hidden>UPDATE AVAILABLE</button>
+        <div class="pill" id="networkPill">NET: ONLINE</div>
         <div class="pill" id="modePill">MODE: OFFLINE PWA</div>
         <div class="pill" id="dictationPill">DICTATION: OFF</div>
         <div class="pill" id="lockPill">SECURITY: UNLOCKED</div>
@@ -83,9 +90,13 @@
         <input
           type="text"
           id="commandInput"
-          placeholder="Type a command (e.g. 'open notepad and type hello', 'preview organize downloads')..."
+          placeholder="Type a command (e.g. 'preview organize', 'start dictation', 'help')..."
           autocomplete="off"
         />
+        <label class="tts-toggle" title="Use offline in-browser Whisper model instead of browser SpeechRecognition">
+          <input type="checkbox" id="whisperToggle" />
+          <span>WHISPER</span>
+        </label>
         <label class="tts-toggle" title="Speak replies aloud">
           <input type="checkbox" id="speakToggle" checked />
           <span>VOICE OUT</span>

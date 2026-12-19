@@ -4,6 +4,7 @@ const commandInput = document.getElementById("commandInput");
 const micBtn = document.getElementById("micBtn");
 const micBtnText = document.getElementById("micBtnText");
 const speakToggle = document.getElementById("speakToggle");
+const whisperToggle = document.getElementById("whisperToggle");
 const reactorStage = document.getElementById("reactorStage");
 const coreLabel = document.getElementById("coreLabel");
 const lockPill = document.getElementById("lockPill");
@@ -13,16 +14,21 @@ const dictationBtn = document.getElementById("dictationBtn");
 const auditFeed = document.getElementById("auditFeed");
 const pinInput = document.getElementById("pinInput");
 const installBtn = document.getElementById("installBtn");
+const updateBtn = document.getElementById("updateBtn");
+const networkPill = document.getElementById("networkPill");
 
 const AUDIT_KEY = "jarvis_audit_log_v1";
-const PIN_KEY = "jarvis_pin_v1";
+const PIN_HASH_KEY = "jarvis_pin_hash_v1";
+const LOCKED_KEY = "jarvis_locked_v1";
 
 const state = {
-  locked: false,
+  locked: localStorage.getItem(LOCKED_KEY) === "true",
   dictationMode: false,
   dictationBuffer: [],
-  pendingDirHandle: null,
   deferredInstallPrompt: null,
+  activeRecognition: null,
+  whisperPipeline: null,
+  whisperRecording: null,
 };
 
 const CATEGORY_MAP = {
@@ -40,6 +46,22 @@ function updateClock() {
 }
 setInterval(updateClock, 1000);
 updateClock();
+
+async function hashPin(pin) {
+  if (window.crypto?.subtle) {
+    const data = new TextEncoder().encode(pin);
+    const digest = await window.crypto.subtle.digest("SHA-256", data);
+    return Array.from(new Uint8Array(digest))
+      .map((b) => b.toString(16).padStart(2, "0"))
+      .join("");
+  }
+  return pin;
+}
+
+function setLocked(locked) {
+  state.locked = locked;
+  localStorage.setItem(LOCKED_KEY, locked ? "true" : "false");
+}
 
 function getAuditLog() {
   try {
@@ -61,6 +83,12 @@ function logAudit(action, detail, allowed = true) {
   renderAudit(entries.slice(0, 40));
 }
 
+function formatAuditTime(isoString) {
+  if (!isoString) return "";
+  const d = new Date(isoString);
+  return Number.isNaN(d.getTime()) ? "" : d.toLocaleTimeString();
+}
+
 function renderAudit(entries = getAuditLog()) {
   auditFeed.innerHTML = "";
   if (!entries.length) {
@@ -70,14 +98,13 @@ function renderAudit(entries = getAuditLog()) {
   for (const item of entries) {
     const div = document.createElement("div");
     div.className = `audit-item ${item.allowed ? "" : "blocked"}`;
-    const time = (item.timestamp || "").split("T")[1]?.slice(0, 8) || "";
 
     const meta = document.createElement("div");
     meta.className = "audit-meta";
     const actionSpan = document.createElement("span");
     actionSpan.textContent = item.action || "";
     const timeSpan = document.createElement("span");
-    timeSpan.textContent = time;
+    timeSpan.textContent = formatAuditTime(item.timestamp);
     meta.appendChild(actionSpan);
     meta.appendChild(timeSpan);
 
@@ -102,6 +129,12 @@ function appendMessage(sender, text) {
   div.appendChild(p);
   transcript.appendChild(div);
   transcript.scrollTop = transcript.scrollHeight;
+}
+
+function maskSensitiveCommand(text) {
+  if (/^set\s+pin\s+\S+/i.test(text)) return "set pin ****";
+  if (/^unlock\s+\S+/i.test(text)) return "unlock ****";
+  return text;
 }
 
 function speakText(text) {
@@ -139,7 +172,23 @@ function syncUIState() {
   }
 
   const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-  modePill.textContent = SpeechRecognition ? "MODE: OFFLINE PWA + VOICE" : "MODE: OFFLINE PWA";
+  const isStandalone =
+    window.matchMedia("(display-mode: standalone)").matches || window.navigator.standalone === true;
+  if (isStandalone) {
+    modePill.textContent = SpeechRecognition ? "MODE: INSTALLED PWA + VOICE" : "MODE: INSTALLED PWA";
+    modePill.classList.add("active");
+  } else {
+    modePill.textContent = SpeechRecognition ? "MODE: OFFLINE PWA + VOICE" : "MODE: OFFLINE PWA";
+    modePill.classList.remove("active");
+  }
+
+  if (navigator.onLine) {
+    networkPill.textContent = "NET: ONLINE";
+    networkPill.classList.remove("locked");
+  } else {
+    networkPill.textContent = "NET: OFFLINE";
+    networkPill.classList.add("locked");
+  }
 }
 
 function categorizeFile(name) {
@@ -211,6 +260,14 @@ async function processCommand(rawText) {
   if (!text) return "I didn't catch that. Type or say 'help' to see available commands.";
   const lower = text.toLowerCase();
 
+  // Always allow locking even while in dictation mode
+  if (lower === "lock") {
+    state.dictationMode = false;
+    setLocked(true);
+    logAudit("security.lock", "Jarvis locked", true);
+    return "Jarvis is now locked. Use 'unlock <pin>' to unlock.";
+  }
+
   if (state.dictationMode) {
     if (["stop dictation", "end dictation", "exit dictation", "stop typing"].includes(lower)) {
       state.dictationMode = false;
@@ -242,27 +299,30 @@ async function processCommand(rawText) {
     return "Transcript cleared.";
   }
 
-  if (lower === "lock") {
-    state.locked = true;
-    logAudit("security.lock", "Jarvis locked", true);
-    return "Jarvis is now locked. Use 'unlock <pin>' to unlock.";
-  }
-
   const setPinMatch = text.match(/^set\s+pin\s+(\S+)$/i);
   if (setPinMatch) {
+    if (state.locked) {
+      logAudit("security.pin_blocked", "Blocked PIN change while locked", false);
+      return "Jarvis is locked. Unlock with your current PIN before changing it.";
+    }
     const newPin = setPinMatch[1];
     if (newPin.length < 4) return "PIN must be at least 4 characters.";
-    localStorage.setItem(PIN_KEY, newPin);
+    localStorage.setItem(PIN_HASH_KEY, await hashPin(newPin));
     logAudit("security.pin", "Updated local PIN", true);
     return "PIN updated locally.";
   }
 
   const unlockMatch = text.match(/^unlock(?:\s+(.+))?$/i);
   if (unlockMatch) {
-    const savedPin = localStorage.getItem(PIN_KEY);
+    const savedHash = localStorage.getItem(PIN_HASH_KEY);
     const candidate = (unlockMatch[1] || "").trim();
-    if (!savedPin || candidate === savedPin) {
-      state.locked = false;
+    if (!savedHash) {
+      setLocked(false);
+      logAudit("security.unlock", "Unlocked (no PIN configured)", true);
+      return "Jarvis unlocked. Tip: run 'set pin <4+ chars>' to protect your system.";
+    }
+    if ((await hashPin(candidate)) === savedHash) {
+      setLocked(false);
       logAudit("security.unlock", "Jarvis unlocked", true);
       return "Jarvis unlocked.";
     }
@@ -317,7 +377,7 @@ async function processCommand(rawText) {
 async function handleUserInput(text) {
   const trimmed = text.trim();
   if (!trimmed) return;
-  appendMessage("user", trimmed);
+  appendMessage("user", maskSensitiveCommand(trimmed));
   commandInput.value = "";
   const reply = await processCommand(trimmed);
   appendMessage("jarvis", reply);
@@ -347,8 +407,99 @@ document.getElementById("unlockBtn").addEventListener("click", () => {
 
 document.getElementById("refreshAuditBtn").addEventListener("click", () => renderAudit());
 
-// Browser Web Speech API (zero server API calls)
-micBtn.addEventListener("click", () => {
+// In-Browser Offline Whisper (Transformers.js) + Browser Web Speech API (zero server API calls)
+async function getWhisperPipeline() {
+  if (state.whisperPipeline) return state.whisperPipeline;
+  appendMessage("jarvis", "Loading offline Whisper model (first time downloads ~40 MB to browser cache)...");
+  const { pipeline } = await import("https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.3.3");
+  state.whisperPipeline = await pipeline(
+    "automatic-speech-recognition",
+    "onnx-community/whisper-tiny.en",
+    { dtype: "q8" }
+  );
+  logAudit("voice.whisper_ready", "Loaded in-browser Whisper tiny.en", true);
+  return state.whisperPipeline;
+}
+
+async function startWhisperRecording() {
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  const audioCtx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 16000 });
+  const source = audioCtx.createMediaStreamSource(stream);
+  const processor = audioCtx.createScriptProcessor(4096, 1, 1);
+  const chunks = [];
+
+  processor.onaudioprocess = (e) => {
+    chunks.push(new Float32Array(e.inputBuffer.getChannelData(0)));
+  };
+  source.connect(processor);
+  processor.connect(audioCtx.destination);
+
+  state.whisperRecording = { stream, audioCtx, source, processor, chunks };
+  micBtn.classList.add("active");
+  micBtnText.textContent = "STOP & TRANSCRIBE";
+  reactorStage.dataset.state = "listening";
+  coreLabel.textContent = "WHISPER";
+}
+
+async function stopAndTranscribeWhisper() {
+  const rec = state.whisperRecording;
+  if (!rec) return;
+  state.whisperRecording = null;
+
+  rec.processor.disconnect();
+  rec.source.disconnect();
+  rec.stream.getTracks().forEach((t) => t.stop());
+  await rec.audioCtx.close();
+
+  micBtn.classList.remove("active");
+  micBtnText.textContent = "TRANSCRIBING...";
+  coreLabel.textContent = "THINKING";
+
+  try {
+    const totalLen = rec.chunks.reduce((sum, c) => sum + c.length, 0);
+    const audio = new Float32Array(totalLen);
+    let offset = 0;
+    for (const c of rec.chunks) {
+      audio.set(c, offset);
+      offset += c.length;
+    }
+
+    const transcriber = await getWhisperPipeline();
+    const out = await transcriber(audio);
+    const spoken = (out?.text || "").trim();
+    if (spoken) {
+      await handleUserInput(spoken);
+    } else {
+      appendMessage("jarvis", "Whisper didn't catch any speech. Please try again.");
+    }
+  } catch (err) {
+    appendMessage("jarvis", `Whisper error: ${err.message}`);
+  } finally {
+    micBtnText.textContent = "SPEAK";
+    reactorStage.dataset.state = state.locked ? "locked" : "idle";
+    coreLabel.textContent = state.locked ? "LOCKED" : "STANDBY";
+  }
+}
+
+micBtn.addEventListener("click", async () => {
+  if (whisperToggle.checked) {
+    if (state.whisperRecording) {
+      await stopAndTranscribeWhisper();
+    } else {
+      try {
+        await startWhisperRecording();
+      } catch (err) {
+        appendMessage("jarvis", `Microphone access error: ${err.message}`);
+      }
+    }
+    return;
+  }
+
+  if (state.activeRecognition) {
+    state.activeRecognition.stop();
+    return;
+  }
+
   const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
   if (!SpeechRecognition) {
     appendMessage("jarvis", "Browser speech recognition is unavailable here. Use Chrome/Edge or type below.");
@@ -359,6 +510,7 @@ micBtn.addEventListener("click", () => {
   recognition.lang = "en-US";
   recognition.interimResults = false;
   recognition.maxAlternatives = 1;
+  state.activeRecognition = recognition;
 
   micBtn.classList.add("active");
   micBtnText.textContent = "LISTENING...";
@@ -371,10 +523,13 @@ micBtn.addEventListener("click", () => {
   };
 
   recognition.onerror = (event) => {
-    appendMessage("jarvis", `Voice recognition error: ${event.error}`);
+    if (event.error !== "aborted") {
+      appendMessage("jarvis", `Voice recognition error: ${event.error}`);
+    }
   };
 
   recognition.onend = () => {
+    state.activeRecognition = null;
     micBtn.classList.remove("active");
     micBtnText.textContent = "SPEAK";
     if (reactorStage.dataset.state === "listening") {
@@ -386,14 +541,42 @@ micBtn.addEventListener("click", () => {
   recognition.start();
 });
 
-// PWA Service Worker & Desktop Install Prompt
+// PWA Service Worker, Update Prompt & Desktop Install Prompt
+let waitingWorker = null;
+
 if ("serviceWorker" in navigator) {
-  window.addEventListener("load", () => {
-    navigator.serviceWorker.register("/sw.js").catch((err) => {
+  window.addEventListener("load", async () => {
+    try {
+      const reg = await navigator.serviceWorker.register("/sw.js");
+      if (reg.waiting) {
+        waitingWorker = reg.waiting;
+        updateBtn.hidden = false;
+      }
+      reg.addEventListener("updatefound", () => {
+        const newWorker = reg.installing;
+        if (!newWorker) return;
+        newWorker.addEventListener("statechange", () => {
+          if (newWorker.state === "installed" && navigator.serviceWorker.controller) {
+            waitingWorker = newWorker;
+            updateBtn.hidden = false;
+          }
+        });
+      });
+    } catch (err) {
       console.warn("SW registration failed:", err);
-    });
+    }
   });
 }
+
+updateBtn.addEventListener("click", () => {
+  if (waitingWorker) {
+    waitingWorker.postMessage({ type: "SKIP_WAITING" });
+  }
+  window.location.reload();
+});
+
+window.addEventListener("online", syncUIState);
+window.addEventListener("offline", syncUIState);
 
 window.addEventListener("beforeinstallprompt", (e) => {
   e.preventDefault();
@@ -410,5 +593,17 @@ installBtn.addEventListener("click", async () => {
   installBtn.hidden = true;
 });
 
+window.addEventListener("appinstalled", () => {
+  logAudit("pwa.installed", "J.A.R.V.I.S. installed as Desktop PWA", true);
+  installBtn.hidden = true;
+  syncUIState();
+});
+
 syncUIState();
 renderAudit();
+
+// Handle PWA app shortcut (?cmd=...)
+const launchCmd = new URLSearchParams(window.location.search).get("cmd");
+if (launchCmd) {
+  handleUserInput(launchCmd);
+}

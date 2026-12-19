@@ -30,6 +30,17 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Optional wake word required before commands (e.g. 'jarvis').",
     )
     parser.add_argument(
+        "--stt",
+        choices=["auto", "whisper", "google"],
+        default="auto",
+        help="Speech-to-text backend ('auto' uses local Whisper if installed, else Google).",
+    )
+    parser.add_argument(
+        "--whisper-model",
+        default="base.en",
+        help="Whisper model size when using local Whisper (e.g. 'tiny.en', 'base.en', 'small.en').",
+    )
+    parser.add_argument(
         "--silent",
         action="store_true",
         help="Disable spoken TTS output (print responses only).",
@@ -76,7 +87,12 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     use_voice = not args.text
-    listener = Listener(voice_mode=use_voice, wake_word=args.wake_word or "jarvis")
+    listener = Listener(
+        voice_mode=use_voice,
+        wake_word=args.wake_word or "jarvis",
+        stt_backend=args.stt,
+        whisper_model=args.whisper_model,
+    )
     require_wake = bool(args.wake_word)
 
     mode_label = "voice" if listener.voice_mode else "text"

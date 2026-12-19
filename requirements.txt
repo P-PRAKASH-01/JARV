@@ -2,3 +2,6 @@
 pyttsx3>=2.90
 SpeechRecognition>=3.10.0
 PyAudio>=0.2.14
+
+# Optional offline Whisper STT (higher accuracy, works 100% offline)
+faster-whisper>=1.0.0
