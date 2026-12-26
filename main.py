@@ -6,7 +6,9 @@ import argparse
 import os
 import sys
 
+from jarvis.agent.service import CommandRequest, CommandService
 from jarvis.brain.rule_brain import RuleBrain
+from jarvis.security.device_auth import DeviceAuthManager
 from jarvis.security.guard import SecurityGuard
 from jarvis.voice.listener import Listener
 from jarvis.voice.speaker import Speaker
@@ -71,6 +73,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
+    if args.voice and args.text:
+        print("Error: --voice and --text cannot be used together.", file=sys.stderr)
+        return 2
+
     if args.ui:
         from ui_server import serve_ui
 
@@ -78,15 +84,17 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     guard = SecurityGuard(pin=args.pin or None)
+    device_auth = DeviceAuthManager()
     brain = RuleBrain(guard=guard, auto_confirm=args.yes)
+    service = CommandService(brain=brain, device_auth=device_auth)
     speaker = Speaker(enabled=not args.silent)
 
     if args.once is not None:
-        response = brain.process(args.once)
-        speaker.speak(response.reply)
+        result = service.execute(CommandRequest(text=args.once, source="cli", speak=not args.silent))
+        speaker.speak(result.reply)
         return 0
 
-    use_voice = not args.text
+    use_voice = True if args.voice else not args.text
     listener = Listener(
         voice_mode=use_voice,
         wake_word=args.wake_word or "jarvis",
@@ -106,9 +114,12 @@ def main(argv: list[str] | None = None) -> int:
         if not user_text:
             continue
 
-        response = brain.process(user_text)
-        speaker.speak(response.reply)
-        if response.should_exit:
+        cmd_source = "voice" if listener.voice_mode else "cli"
+        result = service.execute(
+            CommandRequest(text=user_text, source=cmd_source, speak=not args.silent)
+        )
+        speaker.speak(result.reply)
+        if result.should_exit:
             break
 
     return 0
