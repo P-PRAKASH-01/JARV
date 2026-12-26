@@ -25,3 +25,11 @@ htmlcov/
 Thumbs.db
 .vscode/
 .idea/
+
+# Local voice labs, benchmarks, and models
+voice-lab/
+jarvis_voice_benchmark/
+
+# Local runtime state & logs
+.jarvis/
+*.log
