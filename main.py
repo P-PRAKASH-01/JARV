@@ -63,6 +63,23 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Launch the J.A.R.V.I.S. web HUD frontend in your browser.",
     )
     parser.add_argument(
+        "--lan",
+        action="store_true",
+        help="Enable opt-in TLS-only LAN companion server for paired Android devices (off by default).",
+    )
+    parser.add_argument(
+        "--lan-port",
+        type=int,
+        default=8766,
+        help="HTTPS port for the LAN companion server when --lan is enabled (default: 8766).",
+    )
+    parser.add_argument(
+        "--ws-port",
+        type=int,
+        default=8767,
+        help="WSS port for the LAN companion server when --lan is enabled (default: 8767).",
+    )
+    parser.add_argument(
         "--once",
         type=str,
         default=None,
@@ -80,7 +97,12 @@ def main(argv: list[str] | None = None) -> int:
     if args.ui:
         from ui_server import serve_ui
 
-        serve_ui(pin=args.pin or None)
+        serve_ui(
+            pin=args.pin or None,
+            enable_lan=args.lan,
+            lan_port=args.lan_port,
+            ws_port=args.ws_port,
+        )
         return 0
 
     guard = SecurityGuard(pin=args.pin or None)

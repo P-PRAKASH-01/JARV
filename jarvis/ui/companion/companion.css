@@ -1,0 +1,91 @@
+:root {
+  --bg: #040911;
+  --panel: #0a1626;
+  --border: rgba(0, 229, 255, 0.25);
+  --cyan: #00e5ff;
+  --green: #2ee59d;
+  --red: #ff4d6d;
+  --text: #e6f4ff;
+  --muted: #7ea3be;
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+
+body {
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  background: var(--bg);
+  color: var(--text);
+  min-height: 100vh;
+  padding: 16px;
+}
+
+.wrap { max-width: 480px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
+.top { display: flex; justify-content: space-between; align-items: center; }
+.top h1 { font-size: 1.15rem; letter-spacing: 0.22em; color: var(--cyan); }
+
+.badge {
+  font-family: Consolas, monospace;
+  font-size: 0.72rem;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  color: var(--muted);
+}
+.badge.ok { border-color: var(--green); color: var(--green); }
+.badge.err { border-color: var(--red); color: var(--red); }
+
+.card {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.card h2 { font-size: 0.78rem; letter-spacing: 0.16em; color: var(--cyan); }
+.muted { font-size: 0.85rem; color: var(--muted); }
+
+input, textarea {
+  width: 100%;
+  background: #030812;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 9px 10px;
+  color: var(--text);
+  font-size: 0.9rem;
+}
+
+.row { display: flex; gap: 8px; }
+.cmd-form { display: flex; gap: 8px; }
+
+.btn {
+  border: 1px solid var(--border);
+  background: rgba(0, 229, 255, 0.1);
+  color: var(--text);
+  border-radius: 6px;
+  padding: 9px 14px;
+  font-size: 0.85rem;
+  cursor: pointer;
+}
+.btn.primary { border-color: var(--cyan); color: var(--cyan); }
+.btn.warn { border-color: var(--red); color: var(--red); background: rgba(255, 77, 109, 0.1); }
+
+video { width: 100%; border-radius: 8px; border: 1px solid var(--border); }
+.kv { display: flex; justify-content: space-between; font-size: 0.86rem; }
+.status { font-family: Consolas, monospace; font-size: 0.8rem; color: var(--cyan); min-height: 1.2em; }
+
+.log {
+  background: #030812;
+  border: 1px solid rgba(0, 229, 255, 0.15);
+  border-radius: 6px;
+  padding: 8px;
+  max-height: 220px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 0.84rem;
+}
+.log-entry { padding: 6px 8px; border-radius: 4px; background: rgba(0, 229, 255, 0.06); }
+.log-entry.user { background: rgba(255, 255, 255, 0.06); }

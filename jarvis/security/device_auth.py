@@ -354,10 +354,12 @@ class DeviceAuthManager:
     ) -> Tuple[DeviceRecord, str]:
         """Register a device and return (record, plaintext_token_once).
 
-        Only the scrypt hash of the token is stored on disk.
+        Token uses the format `jrv_<device_id>.<secret>` for O(1) lookup.
+        Only the scrypt hash of the full token is stored on disk.
         """
         device_id = f"dev_{secrets.token_hex(8)}"
-        token = secrets.token_urlsafe(32)
+        secret = secrets.token_urlsafe(32)
+        token = f"jrv_{device_id}.{secret}"
         allowed = tiers if tiers is not None else frozenset({PermissionTier.READ_ONLY})
         record = DeviceRecord(
             device_id=device_id,
@@ -378,6 +380,21 @@ class DeviceAuthManager:
             return None
         candidate = token.strip()
         with self._lock:
+            # Fast O(1) lookup for prefixed tokens (`jrv_<device_id>.<secret>`)
+            if candidate.startswith("jrv_") and "." in candidate:
+                prefix, _ = candidate.split(".", 1)
+                device_id = prefix[4:]
+                record = self._devices.get(device_id)
+                if record is None or record.revoked:
+                    return None
+                ok, _ = verify_pin_hash(candidate, record.token_hash)
+                if ok:
+                    record.last_seen_at = datetime.now(timezone.utc).isoformat()
+                    self._save()
+                    return record
+                return None
+
+            # Fallback scan for legacy Phase 1 unprefixed tokens
             for record in self._devices.values():
                 if record.revoked:
                     continue
@@ -387,6 +404,25 @@ class DeviceAuthManager:
                     self._save()
                     return record
         return None
+
+    def update_device_tiers(
+        self,
+        device_id: str,
+        tiers: FrozenSet[PermissionTier],
+    ) -> Optional[DeviceRecord]:
+        """Explicitly update allowed permission tiers for a paired device.
+
+        HIGH_RISK_SHELL is never permitted for remote paired devices.
+        """
+        if PermissionTier.HIGH_RISK_SHELL in tiers:
+            raise ValueError("HIGH_RISK_SHELL cannot be granted to paired remote devices.")
+        with self._lock:
+            record = self._devices.get(device_id)
+            if record is None or record.revoked:
+                return None
+            record.tiers = sorted(t.value for t in tiers)
+            self._save()
+            return record
 
     def revoke_device(self, device_id: str) -> bool:
         """Revoke a paired device so its token can no longer authenticate."""

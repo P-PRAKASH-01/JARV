@@ -5,3 +5,8 @@ PyAudio>=0.2.14
 
 # Optional offline Whisper STT (higher accuracy, works 100% offline)
 faster-whisper>=1.0.0
+
+# Phase 2: Secure LAN companion pairing & WSS transport
+cryptography>=42.0.0
+qrcode>=7.4.2
+websockets>=12.0

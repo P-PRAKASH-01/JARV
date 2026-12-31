@@ -13,7 +13,8 @@ from urllib.parse import urlsplit
 
 from jarvis.agent.service import CommandRequest, CommandService
 from jarvis.brain.rule_brain import RuleBrain
-from jarvis.security.device_auth import DeviceAuthManager
+from jarvis.connection.pairing import PairingError, PairingManager
+from jarvis.security.device_auth import DeviceAuthManager, PermissionTier
 from jarvis.security.guard import SecurityGuard
 from jarvis.voice.listener import Listener
 from jarvis.voice.speaker import Speaker
@@ -53,6 +54,8 @@ class JarvisHub:
         speaker: Optional[Speaker] = None,
         service: Optional[CommandService] = None,
         device_auth: Optional[DeviceAuthManager] = None,
+        pairing_manager: Optional[PairingManager] = None,
+        lan_server: Any = None,
     ) -> None:
         if service is not None:
             self.service = service
@@ -60,6 +63,8 @@ class JarvisHub:
         else:
             self.brain = brain or RuleBrain()
             self.service = CommandService(brain=self.brain, device_auth=device_auth)
+        self.pairing = pairing_manager or PairingManager(device_auth=self.service.device_auth)
+        self.lan_server = lan_server
         self.listener = listener or Listener(voice_mode=True)
         self.speaker = speaker or Speaker(enabled=True)
         self._mic_lock = threading.Lock()
@@ -181,11 +186,41 @@ def make_handler(hub: JarvisHub) -> type[BaseHTTPRequestHandler]:
                 self._send_json(hub.status_payload())
                 return
 
+            if path == "/api/pair/status":
+                if not self._check_local_api_access():
+                    return
+                self._send_json(hub.pairing.get_status())
+                return
+
+            if path == "/api/devices":
+                if not self._check_local_api_access():
+                    return
+                connected = (
+                    hub.lan_server.connected_device_ids()
+                    if hub.lan_server is not None
+                    else []
+                )
+                devices = hub.service.device_auth.list_devices()
+                for d in devices:
+                    d["connected"] = d["device_id"] in connected
+                self._send_json({"devices": devices})
+                return
+
             self._send_json({"error": "Not Found"}, status=HTTPStatus.NOT_FOUND)
 
         def do_POST(self) -> None:  # noqa: N802
             path = urlsplit(self.path).path
-            if path not in {"/api/command", "/api/listen"}:
+            allowed_post = {
+                "/api/command",
+                "/api/listen",
+                "/api/pair/start",
+                "/api/pair/approve",
+                "/api/pair/reject",
+                "/api/pair/cancel",
+                "/api/devices/revoke",
+                "/api/devices/tiers",
+            }
+            if path not in allowed_post:
                 self._send_json({"error": "Not Found"}, status=HTTPStatus.NOT_FOUND)
                 return
 
@@ -199,6 +234,92 @@ def make_handler(hub: JarvisHub) -> type[BaseHTTPRequestHandler]:
                 return
             except _BadRequestError as exc:
                 self._send_json({"error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
+                return
+
+            if path == "/api/pair/start":
+                if hub.lan_server is None or not hub.lan_server.is_running:
+                    self._send_json(
+                        {"error": "LAN companion server is not running. Start with --lan."},
+                        status=HTTPStatus.SERVICE_UNAVAILABLE,
+                    )
+                    return
+                data = hub.pairing.start_session(
+                    host=hub.lan_server.lan_ip,
+                    port=hub.lan_server.https_port,
+                    ws_port=hub.lan_server.ws_port,
+                    cert_fingerprint=hub.lan_server.cert_fingerprint,
+                )
+                self._send_json(data, status=HTTPStatus.OK)
+                return
+
+            if path == "/api/pair/approve":
+                sid = str(body.get("session_id", ""))
+                try:
+                    record = hub.pairing.approve_session(sid)
+                except PairingError as exc:
+                    self._send_json({"error": exc.message}, status=HTTPStatus(exc.status_code))
+                    return
+                hub.service.guard.log_event(
+                    "pairing.approved",
+                    f"Approved device '{record.label}' ({record.device_id}) with READ_ONLY tier",
+                    allowed=True,
+                    source="local_hud",
+                    device_id=record.device_id,
+                )
+                self._send_json({"ok": True, "device": record.to_public_dict()})
+                return
+
+            if path == "/api/pair/reject":
+                sid = str(body.get("session_id", ""))
+                try:
+                    hub.pairing.reject_session(sid)
+                except PairingError as exc:
+                    self._send_json({"error": exc.message}, status=HTTPStatus(exc.status_code))
+                    return
+                self._send_json({"ok": True})
+                return
+
+            if path == "/api/pair/cancel":
+                hub.pairing.cancel_active_session()
+                self._send_json({"ok": True})
+                return
+
+            if path == "/api/devices/revoke":
+                device_id = str(body.get("device_id", "")).strip()
+                if not device_id or not hub.service.device_auth.revoke_device(device_id):
+                    self._send_json({"error": "Device not found."}, status=HTTPStatus.NOT_FOUND)
+                    return
+                if hub.lan_server is not None:
+                    hub.lan_server.disconnect_device(device_id, reason="Revoked by desktop")
+                hub.service.guard.log_event(
+                    "device.revoked",
+                    f"Revoked device {device_id}",
+                    allowed=True,
+                    source="local_hud",
+                    device_id=device_id,
+                )
+                self._send_json({"ok": True, "device_id": device_id})
+                return
+
+            if path == "/api/devices/tiers":
+                device_id = str(body.get("device_id", "")).strip()
+                raw_tiers = body.get("tiers")
+                if not device_id or not isinstance(raw_tiers, list):
+                    self._send_json(
+                        {"error": "Fields 'device_id' and 'tiers' (list) are required."},
+                        status=HTTPStatus.BAD_REQUEST,
+                    )
+                    return
+                try:
+                    tiers = frozenset(PermissionTier(str(t)) for t in raw_tiers)
+                    record = hub.service.device_auth.update_device_tiers(device_id, tiers)
+                except ValueError as exc:
+                    self._send_json({"error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
+                    return
+                if record is None:
+                    self._send_json({"error": "Active device not found."}, status=HTTPStatus.NOT_FOUND)
+                    return
+                self._send_json({"ok": True, "device": record.to_public_dict()})
                 return
 
             if path == "/api/command":
@@ -304,12 +425,33 @@ def serve_ui(
     port: int = 8765,
     pin: Optional[str] = None,
     auto_open: bool = True,
+    enable_lan: bool = False,
+    lan_port: int = 8766,
+    ws_port: int = 8767,
 ) -> None:
     guard = SecurityGuard(pin=pin)
     device_auth = DeviceAuthManager()
     brain = RuleBrain(guard=guard)
     service = CommandService(brain=brain, device_auth=device_auth)
-    hub = JarvisHub(service=service)
+    pairing_manager = PairingManager(device_auth=device_auth)
+    lan_server = None
+    if enable_lan:
+        from jarvis.connection.lan_server import LanCompanionServer
+
+        lan_server = LanCompanionServer(
+            service=service,
+            pairing_manager=pairing_manager,
+            https_port=lan_port,
+            ws_port=ws_port,
+        )
+        lan_server.start()
+        print(
+            f"J.A.R.V.I.S. LAN Companion TLS active at "
+            f"https://{lan_server.lan_ip}:{lan_server.https_port} (WSS :{lan_server.ws_port})"
+        )
+        print(f"TLS SHA-256 Fingerprint: {lan_server.cert_fingerprint}")
+
+    hub = JarvisHub(service=service, pairing_manager=pairing_manager, lan_server=lan_server)
     server = ThreadingHTTPServer((host, port), make_handler(hub))
     url = f"http://{host}:{port}"
     print(f"J.A.R.V.I.S. HUD running at {url} (Ctrl+C to stop)")
@@ -320,6 +462,9 @@ def serve_ui(
     except KeyboardInterrupt:
         print("\nShutting down J.A.R.V.I.S. HUD.")
     finally:
+        pairing_manager.cleanup_all()
+        if lan_server is not None:
+            lan_server.stop()
         server.server_close()
 
 

@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#00e5ff" />
+  <title>J.A.R.V.I.S. Companion</title>
+  <link rel="stylesheet" href="/companion.css" />
+</head>
+<body>
+  <main class="wrap">
+    <header class="top">
+      <h1>J.A.R.V.I.S.</h1>
+      <span class="badge" id="connBadge">DISCONNECTED</span>
+    </header>
+
+    <section class="card" id="pairCard">
+      <h2>PAIR WITH DESKTOP</h2>
+      <p class="muted">Scan the QR code on your desktop HUD, or paste the pairing JSON below.</p>
+      <div class="row">
+        <button id="scanBtn" class="btn primary">Scan QR Code</button>
+        <button id="stopScanBtn" class="btn" hidden>Stop Camera</button>
+      </div>
+      <video id="qrVideo" playsinline hidden></video>
+      <input id="deviceLabel" type="text" placeholder="Device name (e.g. Pixel 8)" maxlength="64" />
+      <textarea id="manualPayload" rows="3" placeholder='Paste QR payload JSON if camera scanner is unavailable...'></textarea>
+      <button id="claimBtn" class="btn primary">Request Pairing</button>
+      <div class="status" id="pairStatus"></div>
+    </section>
+
+    <section class="card" id="sessionCard" hidden>
+      <h2>PAIRED DESKTOP</h2>
+      <div class="kv"><span>Desktop</span><strong id="desktopName">—</strong></div>
+      <div class="kv"><span>Device ID</span><strong id="deviceId">—</strong></div>
+      <div class="kv"><span>Permissions</span><strong id="deviceTiers">read_only</strong></div>
+
+      <form id="cmdForm" class="cmd-form">
+        <input id="cmdInput" type="text" placeholder="Try: what time is it, help..." autocomplete="off" />
+        <button type="submit" class="btn primary">Send</button>
+      </form>
+      <div class="log" id="cmdLog"></div>
+      <button id="disconnectBtn" class="btn warn">Disconnect</button>
+    </section>
+  </main>
+  <script src="/companion.js"></script>
+</body>
+</html>
