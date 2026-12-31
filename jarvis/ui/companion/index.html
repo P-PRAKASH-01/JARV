@@ -34,6 +34,23 @@
       <div class="kv"><span>Device ID</span><strong id="deviceId">—</strong></div>
       <div class="kv"><span>Permissions</span><strong id="deviceTiers">read_only</strong></div>
 
+      <div class="ptt-box">
+        <div class="row">
+          <button type="button" id="pttBtn" class="btn ptt-btn">Tap to Speak</button>
+          <button type="button" id="pttCancelBtn" class="btn warn" hidden>Cancel</button>
+        </div>
+        <div class="meter-track" aria-hidden="true">
+          <div id="micMeterFill" class="meter-fill"></div>
+        </div>
+        <div class="ptt-meta">
+          <span id="pttStatus">Mic ready</span>
+          <label class="speak-toggle">
+            <input type="checkbox" id="speakOnLaptop" />
+            <span>Speak on laptop</span>
+          </label>
+        </div>
+      </div>
+
       <form id="cmdForm" class="cmd-form">
         <input id="cmdInput" type="text" placeholder="Try: what time is it, help..." autocomplete="off" />
         <button type="submit" class="btn primary">Send</button>

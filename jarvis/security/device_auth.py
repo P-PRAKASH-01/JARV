@@ -26,6 +26,7 @@ SALT_BYTES = 16
 
 DEFAULT_MAX_UNLOCK_ATTEMPTS = 5
 DEFAULT_LOCKOUT_SECONDS = 30.0
+LAST_SEEN_PERSIST_INTERVAL_SECONDS = 60.0
 
 HIGH_RISK_SHELL_APPS: FrozenSet[str] = frozenset({"cmd", "command prompt", "powershell"})
 
@@ -296,8 +297,17 @@ class DeviceRecord:
 class DeviceAuthManager:
     """Manages device records, revocable bearer tokens, and tier-based authorization."""
 
-    def __init__(self, devices_file: Optional[Path] = None) -> None:
+    def __init__(
+        self,
+        devices_file: Optional[Path] = None,
+        *,
+        last_seen_persist_interval: float = LAST_SEEN_PERSIST_INTERVAL_SECONDS,
+        clock=time.monotonic,
+    ) -> None:
         self.devices_file = devices_file or DEFAULT_DEVICES_FILE
+        self.last_seen_persist_interval = max(0.0, float(last_seen_persist_interval))
+        self._clock = clock
+        self._last_saved_monotonic: Dict[str, float] = {}
         self._lock = threading.Lock()
         self._devices: Dict[str, DeviceRecord] = {}
         self._load()
@@ -374,6 +384,14 @@ class DeviceAuthManager:
             self._save()
         return record, token
 
+    def _record_last_seen_locked(self, record: DeviceRecord) -> None:
+        record.last_seen_at = datetime.now(timezone.utc).isoformat()
+        now = self._clock()
+        last_saved = self._last_saved_monotonic.get(record.device_id)
+        if last_saved is None or (now - last_saved) >= self.last_seen_persist_interval:
+            self._save()
+            self._last_saved_monotonic[record.device_id] = now
+
     def authenticate_token(self, token: str) -> Optional[DeviceRecord]:
         """Verify a bearer token against active (non-revoked) devices."""
         if not token or not token.strip():
@@ -389,8 +407,7 @@ class DeviceAuthManager:
                     return None
                 ok, _ = verify_pin_hash(candidate, record.token_hash)
                 if ok:
-                    record.last_seen_at = datetime.now(timezone.utc).isoformat()
-                    self._save()
+                    self._record_last_seen_locked(record)
                     return record
                 return None
 
@@ -400,8 +417,7 @@ class DeviceAuthManager:
                     continue
                 ok, _ = verify_pin_hash(candidate, record.token_hash)
                 if ok:
-                    record.last_seen_at = datetime.now(timezone.utc).isoformat()
-                    self._save()
+                    self._record_last_seen_locked(record)
                     return record
         return None
 

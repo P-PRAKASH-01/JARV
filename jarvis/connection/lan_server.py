@@ -10,7 +10,7 @@ import time
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any, Dict, Optional, Set
+from typing import Any, Callable, Dict, Optional, Set
 from urllib.parse import urlsplit
 
 from jarvis.agent.service import CommandRequest, CommandService
@@ -19,15 +19,49 @@ from jarvis.connection.protocol import (
     PROTOCOL_VERSION,
     ReplayCache,
     TokenBucketLimiter,
-    validate_ws_command,
+    validate_ws_message,
 )
 from jarvis.connection.tls import TlsMaterial, build_server_ssl_context, ensure_local_tls_material
 from jarvis.security.device_auth import DeviceRecord
+from jarvis.voice.audio_receiver import AudioStreamManager
 
 COMPANION_DIR = Path(__file__).resolve().parents[1] / "ui" / "companion"
 MAX_LAN_BODY_BYTES = 16384
+MAX_WS_MESSAGE_BYTES = 65536
+TLS_HANDSHAKE_TIMEOUT_SECONDS = 10.0
 WS_CLOSE_UNAUTHORIZED = 4001
 WS_CLOSE_REVOKED = 4001
+
+
+class _TlsThreadingHTTPServer(ThreadingHTTPServer):
+    """Wraps each accepted TCP socket in TLS on its worker thread, never on the accept thread."""
+
+    daemon_threads = True
+
+    def __init__(
+        self,
+        server_address: tuple[str, int],
+        RequestHandlerClass: type[BaseHTTPRequestHandler],
+        ssl_context: ssl.SSLContext,
+        handshake_timeout: float = TLS_HANDSHAKE_TIMEOUT_SECONDS,
+    ) -> None:
+        self._ssl_context = ssl_context
+        self._handshake_timeout = handshake_timeout
+        super().__init__(server_address, RequestHandlerClass)
+
+    def process_request_thread(self, request: Any, client_address: Any) -> None:
+        tls_sock = None
+        try:
+            request.settimeout(self._handshake_timeout)
+            tls_sock = self._ssl_context.wrap_socket(request, server_side=True)
+            tls_sock.settimeout(30.0)
+            self.finish_request(tls_sock, client_address)
+        except (ssl.SSLError, OSError, TimeoutError):
+            pass
+        except Exception:
+            self.handle_error(tls_sock if tls_sock is not None else request, client_address)
+        finally:
+            self.shutdown_request(tls_sock if tls_sock is not None else request)
 
 COMPANION_STATIC: Dict[str, tuple[str, str]] = {
     "/": ("index.html", "text/html; charset=utf-8"),
@@ -54,6 +88,9 @@ class LanCompanionServer:
         ws_port: int = 8767,
         tls_material: Optional[TlsMaterial] = None,
         rate_per_minute: int = 30,
+        transcriber: Optional[Callable[[bytes, int], str]] = None,
+        on_speak: Optional[Callable[[str], None]] = None,
+        audio_manager: Optional[AudioStreamManager] = None,
     ) -> None:
         self.service = service
         self.pairing = pairing_manager
@@ -64,6 +101,9 @@ class LanCompanionServer:
         self.ssl_context: ssl.SSLContext = build_server_ssl_context(self.tls_material)
         self.replay_cache = ReplayCache()
         self.rate_limiter = TokenBucketLimiter(rate_per_minute=rate_per_minute)
+        self.transcriber = transcriber
+        self.on_speak = on_speak
+        self.audio_manager = audio_manager or AudioStreamManager()
 
         self._http_server: Optional[ThreadingHTTPServer] = None
         self._http_thread: Optional[threading.Thread] = None
@@ -135,6 +175,7 @@ class LanCompanionServer:
                 self.send_header("Content-Type", content_type)
                 self.send_header("Content-Length", str(len(data)))
                 self.send_header("X-Content-Type-Options", "nosniff")
+                self.send_header("Permissions-Policy", "microphone=(self), camera=(self)")
                 self.end_headers()
                 self.wfile.write(data)
 
@@ -358,7 +399,7 @@ class LanCompanionServer:
                     await websocket.send(json.dumps({"v": 1, "type": "error", "error": "invalid_json"}))
                     continue
 
-                parsed, err = validate_ws_command(payload)
+                parsed, err = validate_ws_message(payload)
                 if parsed is None:
                     await websocket.send(json.dumps({"v": 1, "type": "error", "error": err}))
                     continue
@@ -367,6 +408,198 @@ class LanCompanionServer:
                     await websocket.send(
                         json.dumps({"v": 1, "type": "pong", "id": parsed["id"], "ts": int(time.time())})
                     )
+                    continue
+
+                if parsed["type"] == "audio_start":
+                    if self.transcriber is None:
+                        await websocket.send(
+                            json.dumps(
+                                {
+                                    "v": PROTOCOL_VERSION,
+                                    "type": "error",
+                                    "id": parsed["id"],
+                                    "error": "stt_unavailable",
+                                }
+                            )
+                        )
+                        continue
+                    ok, reason = self.replay_cache.check_and_record(
+                        live_record.device_id, parsed["ts"], parsed["nonce"]
+                    )
+                    if not ok:
+                        await websocket.send(
+                            json.dumps({"v": PROTOCOL_VERSION, "type": "error", "id": parsed["id"], "error": reason})
+                        )
+                        continue
+                    if not self.rate_limiter.allow(live_record.device_id):
+                        await websocket.send(
+                            json.dumps(
+                                {"v": PROTOCOL_VERSION, "type": "error", "id": parsed["id"], "error": "rate_limited"}
+                            )
+                        )
+                        continue
+                    started, start_err = self.audio_manager.start_stream(
+                        live_record.device_id,
+                        parsed["stream_id"],
+                        sample_rate=parsed["sample_rate"],
+                        channels=parsed["channels"],
+                        audio_format=parsed["format"],
+                    )
+                    if not started:
+                        await websocket.send(
+                            json.dumps({"v": PROTOCOL_VERSION, "type": "error", "id": parsed["id"], "error": start_err})
+                        )
+                        continue
+                    await websocket.send(
+                        json.dumps(
+                            {
+                                "v": PROTOCOL_VERSION,
+                                "type": "audio_ack",
+                                "id": parsed["id"],
+                                "stream_id": parsed["stream_id"],
+                                "status": "recording",
+                            }
+                        )
+                    )
+                    continue
+
+                if parsed["type"] == "audio_chunk":
+                    appended, chunk_err = self.audio_manager.append_chunk(
+                        live_record.device_id,
+                        parsed["stream_id"],
+                        parsed["seq"],
+                        parsed["data"],
+                    )
+                    if not appended:
+                        await websocket.send(
+                            json.dumps(
+                                {
+                                    "v": PROTOCOL_VERSION,
+                                    "type": "error",
+                                    "id": parsed["id"],
+                                    "stream_id": parsed["stream_id"],
+                                    "error": chunk_err,
+                                }
+                            )
+                        )
+                    continue
+
+                if parsed["type"] == "audio_cancel":
+                    self.audio_manager.cancel_stream(live_record.device_id, parsed["stream_id"])
+                    await websocket.send(
+                        json.dumps(
+                            {
+                                "v": PROTOCOL_VERSION,
+                                "type": "audio_ack",
+                                "id": parsed["id"],
+                                "stream_id": parsed["stream_id"],
+                                "status": "cancelled",
+                            }
+                        )
+                    )
+                    continue
+
+                if parsed["type"] == "audio_end":
+                    ok, reason = self.replay_cache.check_and_record(
+                        live_record.device_id, parsed["ts"], parsed["nonce"]
+                    )
+                    if not ok:
+                        self.audio_manager.cancel_stream(live_record.device_id, parsed["stream_id"])
+                        await websocket.send(
+                            json.dumps({"v": PROTOCOL_VERSION, "type": "error", "id": parsed["id"], "error": reason})
+                        )
+                        continue
+                    pcm_bytes, sample_rate, fin_err = self.audio_manager.finish_stream(
+                        live_record.device_id, parsed["stream_id"]
+                    )
+                    if fin_err is not None or pcm_bytes is None:
+                        await websocket.send(
+                            json.dumps(
+                                {
+                                    "v": PROTOCOL_VERSION,
+                                    "type": "error",
+                                    "id": parsed["id"],
+                                    "stream_id": parsed["stream_id"],
+                                    "error": fin_err or "empty_utterance",
+                                }
+                            )
+                        )
+                        continue
+                    if self.transcriber is None:
+                        await websocket.send(
+                            json.dumps(
+                                {
+                                    "v": PROTOCOL_VERSION,
+                                    "type": "error",
+                                    "id": parsed["id"],
+                                    "stream_id": parsed["stream_id"],
+                                    "error": "stt_unavailable",
+                                }
+                            )
+                        )
+                        continue
+                    try:
+                        heard = await asyncio.to_thread(self.transcriber, pcm_bytes, sample_rate)
+                        heard = (heard or "").strip()
+                    except Exception:
+                        await websocket.send(
+                            json.dumps(
+                                {
+                                    "v": PROTOCOL_VERSION,
+                                    "type": "error",
+                                    "id": parsed["id"],
+                                    "stream_id": parsed["stream_id"],
+                                    "error": "transcription_failed",
+                                }
+                            )
+                        )
+                        continue
+
+                    await websocket.send(
+                        json.dumps(
+                            {
+                                "v": PROTOCOL_VERSION,
+                                "type": "transcript",
+                                "id": parsed["id"],
+                                "stream_id": parsed["stream_id"],
+                                "text": heard,
+                            }
+                        )
+                    )
+                    if not heard:
+                        await websocket.send(
+                            json.dumps(
+                                {
+                                    "v": PROTOCOL_VERSION,
+                                    "type": "result",
+                                    "id": parsed["id"],
+                                    "stream_id": parsed["stream_id"],
+                                    "heard": "",
+                                    "allowed": False,
+                                    "reply": "Didn't catch that. Please try speaking again.",
+                                }
+                            )
+                        )
+                        continue
+
+                    result = self.service.execute(
+                        CommandRequest(
+                            text=heard,
+                            source="remote",
+                            device_id=live_record.device_id,
+                            speak=parsed["speak"],
+                        ),
+                        device=live_record,
+                    )
+                    if parsed["speak"] and result.reply and self.on_speak is not None:
+                        self.on_speak(result.reply)
+                    out = result.to_dict()
+                    out["v"] = PROTOCOL_VERSION
+                    out["type"] = "result"
+                    out["id"] = parsed["id"]
+                    out["stream_id"] = parsed["stream_id"]
+                    out["heard"] = heard
+                    await websocket.send(json.dumps(out))
                     continue
 
                 ok, reason = self.replay_cache.check_and_record(
@@ -403,6 +636,7 @@ class LanCompanionServer:
             pass
         finally:
             if device is not None:
+                self.audio_manager.cancel_stream(device.device_id)
                 with self._ws_clients_lock:
                     group = self._ws_clients.get(device.device_id)
                     if group is not None:
@@ -441,7 +675,7 @@ class LanCompanionServer:
                 ssl=self.ssl_context,
                 ping_interval=20,
                 ping_timeout=45,
-                max_size=MAX_LAN_BODY_BYTES,
+                max_size=MAX_WS_MESSAGE_BYTES,
             ) as srv:
                 self.ws_port = srv.sockets[0].getsockname()[1]
                 await stop_event.wait()
@@ -454,8 +688,11 @@ class LanCompanionServer:
     def start(self) -> None:
         if self._running:
             return
-        http_server = ThreadingHTTPServer((self.bind_host, self.https_port), self._make_https_handler())
-        http_server.socket = self.ssl_context.wrap_socket(http_server.socket, server_side=True)
+        http_server = _TlsThreadingHTTPServer(
+            (self.bind_host, self.https_port),
+            self._make_https_handler(),
+            ssl_context=self.ssl_context,
+        )
         self.https_port = http_server.server_address[1]
         self._http_server = http_server
         self._http_thread = threading.Thread(target=http_server.serve_forever, daemon=True)

@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#00e5ff" />
+  <title>J.A.R.V.I.S. — Pairing &amp; Devices</title>
+  <link rel="stylesheet" href="/pairing/pairing.css" />
+</head>
+<body>
+  <main class="wrap">
+    <header class="top">
+      <div>
+        <h1>J.A.R.V.I.S. Pairing Console</h1>
+        <p class="subtitle">Loopback-only desktop controls for paired mobile companions</p>
+      </div>
+      <div class="header-actions">
+        <a class="btn link-btn" href="/">Back to HUD</a>
+        <span class="badge" id="pairStateBadge">IDLE</span>
+      </div>
+    </header>
+
+    <div class="notice" id="noticeBar" hidden></div>
+
+    <div class="grid">
+      <section class="card">
+        <h2>PAIR A NEW DEVICE</h2>
+        <p class="muted">
+          Generate a temporary 90-second QR code. Your phone never receives a permanent token until you verify the 6-digit code and click Approve.
+        </p>
+
+        <div class="btn-row">
+          <button id="startPairBtn" class="btn primary">Start Pairing</button>
+          <button id="cancelPairBtn" class="btn" hidden>Cancel</button>
+        </div>
+
+        <div id="qrPanel" class="qr-panel" hidden>
+          <div id="qrContainer" class="qr-box" aria-label="Pairing QR code"></div>
+          <div class="pair-meta">
+            <div class="kv"><span>Verify Code</span><strong class="code" id="verifyCode">------</strong></div>
+            <div class="kv"><span>Expires In</span><strong id="expiresIn">—</strong></div>
+            <div class="kv"><span>Companion URL</span><strong id="companionUrl">—</strong></div>
+            <div class="kv"><span>Status</span><strong id="pairStatusText">Waiting for phone scan...</strong></div>
+          </div>
+        </div>
+
+        <div id="approvalPanel" class="approval-panel" hidden>
+          <p class="approval-title">
+            Device <strong id="claimDeviceLabel">—</strong> is requesting to pair.
+          </p>
+          <p class="muted">Confirm the 6-digit verify code matches on your phone before approving. New devices always start with <code>read_only</code> permissions.</p>
+          <div class="btn-row">
+            <button id="approveBtn" class="btn success">Approve Device</button>
+            <button id="rejectBtn" class="btn warn">Reject</button>
+          </div>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-head">
+          <h2>PAIRED DEVICES</h2>
+          <button id="refreshDevicesBtn" class="btn small">Refresh</button>
+        </div>
+        <p class="muted">
+          Grant <code>safe_action</code> for opening apps or organizing folders, or <code>input_automation</code> for typing/dictation. Shell apps (<code>cmd</code>, <code>powershell</code>) are always blocked for remote devices.
+        </p>
+        <div id="devicesList" class="devices-list">
+          <div class="empty">Loading devices...</div>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <script src="/pairing/pairing.js"></script>
+</body>
+</html>

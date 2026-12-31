@@ -408,6 +408,113 @@ class TestLanCompanionServerEndToEnd(unittest.TestCase):
         self.assertIn("/v1/", sw)
         self.assertIn("/ws", sw)
 
+    def test_last_seen_disk_write_throttling(self) -> None:
+        now = [1000.0]
+        save_calls = [0]
+        with tempfile.TemporaryDirectory() as tmp:
+            mgr = DeviceAuthManager(
+                devices_file=Path(tmp) / "devices.json",
+                last_seen_persist_interval=60.0,
+                clock=lambda: now[0],
+            )
+            orig_save = mgr._save
+
+            def counted_save() -> None:
+                save_calls[0] += 1
+                orig_save()
+
+            mgr._save = counted_save  # type: ignore[method-assign]
+            record, token = mgr.register_device("PhoneThrottle")
+            self.assertEqual(save_calls[0], 1)
+
+            # First auth persists last_seen_at once
+            self.assertIsNotNone(mgr.authenticate_token(token))
+            self.assertEqual(save_calls[0], 2)
+
+            # Repeated auth within interval updates in memory without rewriting disk
+            now[0] += 10.0
+            self.assertIsNotNone(mgr.authenticate_token(token))
+            self.assertEqual(save_calls[0], 2)
+
+            # After interval elapses, disk write happens again
+            now[0] += 55.0
+            self.assertIsNotNone(mgr.authenticate_token(token))
+            self.assertEqual(save_calls[0], 3)
+            self.assertEqual(mgr.get_device(record.device_id).device_id, record.device_id)
+
+    def test_bad_tls_client_does_not_block_https(self) -> None:
+        import socket
+
+        # Send plain non-TLS garbage to the HTTPS port; server should drop it cleanly
+        with socket.create_connection(("127.0.0.1", self.lan.https_port), timeout=2.0) as raw:
+            raw.sendall(b"NOT_TLS_DATA\r\n\r\n")
+
+        # Subsequent valid HTTPS request must still succeed immediately
+        with self._https_get("/v1/health") as resp:
+            self.assertEqual(resp.status, 200)
+            body = json.loads(resp.read().decode("utf-8"))
+            self.assertTrue(body["ok"])
+
+    def test_pairing_ui_routes_and_device_tier_endpoints(self) -> None:
+        for route, marker in (
+            ("/pairing", "PAIR A NEW DEVICE"),
+            ("/pairing/pairing.css", ".device-card"),
+            ("/pairing/pairing.js", "/api/devices/tiers"),
+        ):
+            with urllib.request.urlopen(f"http://127.0.0.1:{self.hud_port}{route}") as resp:
+                self.assertEqual(resp.status, 200)
+                self.assertIn(marker, resp.read().decode("utf-8"))
+
+        # Start pairing via loopback HUD API
+        start_req = urllib.request.Request(
+            f"http://127.0.0.1:{self.hud_port}/api/pair/start",
+            data=b"{}",
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(start_req) as resp:
+            self.assertEqual(resp.status, 200)
+            started = json.loads(resp.read().decode("utf-8"))
+            self.assertIn("<svg", started["qr_svg"])
+            self.assertEqual(len(started["verify_code"]), 6)
+
+        # Cancel active pairing
+        cancel_req = urllib.request.Request(
+            f"http://127.0.0.1:{self.hud_port}/api/pair/cancel",
+            data=b"{}",
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(cancel_req) as resp:
+            self.assertEqual(resp.status, 200)
+
+        # Upgrade tiers (allowed) vs HIGH_RISK_SHELL (blocked)
+        dev, _ = self.device_auth.register_device("TierTestPhone")
+        ok_req = urllib.request.Request(
+            f"http://127.0.0.1:{self.hud_port}/api/devices/tiers",
+            data=json.dumps(
+                {"device_id": dev.device_id, "tiers": ["read_only", "safe_action"]}
+            ).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(ok_req) as resp:
+            self.assertEqual(resp.status, 200)
+            payload = json.loads(resp.read().decode("utf-8"))
+            self.assertEqual(payload["device"]["tiers"], ["read_only", "safe_action"])
+
+        bad_req = urllib.request.Request(
+            f"http://127.0.0.1:{self.hud_port}/api/devices/tiers",
+            data=json.dumps(
+                {"device_id": dev.device_id, "tiers": ["read_only", "high_risk_shell"]}
+            ).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with self.assertRaises(urllib.error.HTTPError) as err:
+            urllib.request.urlopen(bad_req)
+        self.assertEqual(err.exception.code, 400)
+
 
 if __name__ == "__main__":
     unittest.main()

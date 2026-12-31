@@ -163,20 +163,29 @@ class DesktopAutomation:
             subprocess.Popen(cmd)
         return key
 
-    def type_text(self, text: str, delay_before: float = 0.0) -> None:
-        """Type text into the currently focused application window."""
+    def type_text(
+        self,
+        text: str,
+        delay_before: float = 0.0,
+        char_delay: float = 0.012,
+    ) -> None:
+        """Type text into the currently focused application window.
+
+        Sends one character at a time with a small pause so Windows 11 apps
+        (such as WinUI Notepad) do not drop or repeat characters under a burst.
+        """
         if delay_before > 0:
             time.sleep(delay_before)
         if not text:
             return
 
-        events: List[INPUT] = []
-        for ch in text:
+        for idx, ch in enumerate(text):
             if ch == "\n":
-                events.extend(_vk_press(VK_RETURN))
+                _send_inputs(_vk_press(VK_RETURN))
             else:
-                events.extend(_unicode_char(ch))
-        _send_inputs(events)
+                _send_inputs(_unicode_char(ch))
+            if char_delay > 0 and idx < len(text) - 1:
+                time.sleep(char_delay)
 
     def press_key(self, key_name: str) -> bool:
         """Press a named key or shortcut (e.g., 'enter', 'tab', 'select all')."""

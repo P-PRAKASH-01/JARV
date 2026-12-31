@@ -73,31 +73,119 @@ class TokenBucketLimiter:
             return True
 
 
-def validate_ws_command(payload: Any) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
-    """Validate an incoming WSS command envelope."""
+def validate_ws_message(payload: Any) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
+    """Validate an incoming WSS envelope (ping, command, or push-to-talk audio)."""
     if not isinstance(payload, dict):
         return None, "payload_must_be_object"
     if payload.get("v") != PROTOCOL_VERSION:
         return None, "unsupported_version"
     msg_type = payload.get("type")
+    msg_id = str(payload.get("id", ""))
+
     if msg_type == "ping":
-        return {"type": "ping", "id": str(payload.get("id", ""))}, None
-    if msg_type != "command":
-        return None, "unsupported_message_type"
-    text = payload.get("text")
-    ts = payload.get("ts")
-    nonce = payload.get("nonce")
-    msg_id = payload.get("id", "")
-    if not isinstance(text, str) or not text.strip():
-        return None, "invalid_command_text"
-    if not isinstance(ts, (int, float)):
-        return None, "invalid_timestamp"
-    if not isinstance(nonce, str):
-        return None, "invalid_nonce"
-    return {
-        "type": "command",
-        "id": str(msg_id),
-        "text": text,
-        "ts": float(ts),
-        "nonce": nonce,
-    }, None
+        return {"type": "ping", "id": msg_id}, None
+
+    if msg_type == "command":
+        text = payload.get("text")
+        ts = payload.get("ts")
+        nonce = payload.get("nonce")
+        if not isinstance(text, str) or not text.strip():
+            return None, "invalid_command_text"
+        if not isinstance(ts, (int, float)):
+            return None, "invalid_timestamp"
+        if not isinstance(nonce, str):
+            return None, "invalid_nonce"
+        return {
+            "type": "command",
+            "id": msg_id,
+            "text": text,
+            "ts": float(ts),
+            "nonce": nonce,
+        }, None
+
+    if msg_type == "audio_start":
+        stream_id = payload.get("stream_id")
+        ts = payload.get("ts")
+        nonce = payload.get("nonce")
+        sample_rate = payload.get("sample_rate", 16000)
+        channels = payload.get("channels", 1)
+        audio_format = payload.get("format", "pcm_s16le")
+        if not isinstance(stream_id, str) or not stream_id.strip():
+            return None, "invalid_stream_id"
+        if not isinstance(ts, (int, float)):
+            return None, "invalid_timestamp"
+        if not isinstance(nonce, str):
+            return None, "invalid_nonce"
+        if not isinstance(sample_rate, int) or isinstance(sample_rate, bool):
+            return None, "invalid_sample_rate"
+        if not isinstance(channels, int) or isinstance(channels, bool):
+            return None, "invalid_channels"
+        if not isinstance(audio_format, str):
+            return None, "invalid_format"
+        return {
+            "type": "audio_start",
+            "id": msg_id,
+            "stream_id": stream_id.strip(),
+            "ts": float(ts),
+            "nonce": nonce,
+            "sample_rate": sample_rate,
+            "channels": channels,
+            "format": audio_format,
+        }, None
+
+    if msg_type == "audio_chunk":
+        stream_id = payload.get("stream_id")
+        seq = payload.get("seq")
+        data = payload.get("data")
+        if not isinstance(stream_id, str) or not stream_id.strip():
+            return None, "invalid_stream_id"
+        if not isinstance(seq, int) or isinstance(seq, bool) or seq < 0:
+            return None, "invalid_seq"
+        if not isinstance(data, str) or not data:
+            return None, "invalid_audio_data"
+        return {
+            "type": "audio_chunk",
+            "id": msg_id,
+            "stream_id": stream_id.strip(),
+            "seq": seq,
+            "data": data,
+        }, None
+
+    if msg_type == "audio_end":
+        stream_id = payload.get("stream_id")
+        ts = payload.get("ts")
+        nonce = payload.get("nonce")
+        speak = payload.get("speak", False)
+        if not isinstance(stream_id, str) or not stream_id.strip():
+            return None, "invalid_stream_id"
+        if not isinstance(ts, (int, float)):
+            return None, "invalid_timestamp"
+        if not isinstance(nonce, str):
+            return None, "invalid_nonce"
+        if not isinstance(speak, bool):
+            return None, "invalid_speak_flag"
+        return {
+            "type": "audio_end",
+            "id": msg_id,
+            "stream_id": stream_id.strip(),
+            "ts": float(ts),
+            "nonce": nonce,
+            "speak": speak,
+        }, None
+
+    if msg_type == "audio_cancel":
+        stream_id = payload.get("stream_id")
+        if not isinstance(stream_id, str) or not stream_id.strip():
+            return None, "invalid_stream_id"
+        return {
+            "type": "audio_cancel",
+            "id": msg_id,
+            "stream_id": stream_id.strip(),
+        }, None
+
+    return None, "unsupported_message_type"
+
+
+def validate_ws_command(payload: Any) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
+    """Backward-compatible wrapper around validate_ws_message."""
+    return validate_ws_message(payload)

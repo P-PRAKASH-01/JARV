@@ -33,6 +33,11 @@ STATIC_ROUTES: Dict[str, Tuple[str, str]] = {
     "/icon.svg": ("icon.svg", "image/svg+xml; charset=utf-8"),
     "/icon-192.png": ("icon-192.png", "image/png"),
     "/icon-512.png": ("icon-512.png", "image/png"),
+    "/pairing": ("pairing/index.html", "text/html; charset=utf-8"),
+    "/pairing/": ("pairing/index.html", "text/html; charset=utf-8"),
+    "/pairing/index.html": ("pairing/index.html", "text/html; charset=utf-8"),
+    "/pairing/pairing.css": ("pairing/pairing.css", "text/css; charset=utf-8"),
+    "/pairing/pairing.js": ("pairing/pairing.js", "application/javascript; charset=utf-8"),
 }
 
 
@@ -434,6 +439,7 @@ def serve_ui(
     brain = RuleBrain(guard=guard)
     service = CommandService(brain=brain, device_auth=device_auth)
     pairing_manager = PairingManager(device_auth=device_auth)
+    hub = JarvisHub(service=service, pairing_manager=pairing_manager)
     lan_server = None
     if enable_lan:
         from jarvis.connection.lan_server import LanCompanionServer
@@ -443,18 +449,22 @@ def serve_ui(
             pairing_manager=pairing_manager,
             https_port=lan_port,
             ws_port=ws_port,
+            transcriber=lambda pcm, sr: hub.listener.transcribe_pcm_bytes(pcm, sample_rate=sr),
+            on_speak=hub._speak_async,
         )
         lan_server.start()
+        hub.lan_server = lan_server
         print(
             f"J.A.R.V.I.S. LAN Companion TLS active at "
             f"https://{lan_server.lan_ip}:{lan_server.https_port} (WSS :{lan_server.ws_port})"
         )
         print(f"TLS SHA-256 Fingerprint: {lan_server.cert_fingerprint}")
 
-    hub = JarvisHub(service=service, pairing_manager=pairing_manager, lan_server=lan_server)
     server = ThreadingHTTPServer((host, port), make_handler(hub))
     url = f"http://{host}:{port}"
     print(f"J.A.R.V.I.S. HUD running at {url} (Ctrl+C to stop)")
+    if enable_lan:
+        print(f"J.A.R.V.I.S. Pairing & Devices console: {url}/pairing")
     if auto_open:
         threading.Timer(0.4, lambda: webbrowser.open(url)).start()
     try:

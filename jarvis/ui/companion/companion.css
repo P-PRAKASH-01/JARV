@@ -89,3 +89,72 @@ video { width: 100%; border-radius: 8px; border: 1px solid var(--border); }
 }
 .log-entry { padding: 6px 8px; border-radius: 4px; background: rgba(0, 229, 255, 0.06); }
 .log-entry.user { background: rgba(255, 255, 255, 0.06); }
+
+.ptt-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid rgba(0, 229, 255, 0.22);
+  border-radius: 8px;
+  background: rgba(3, 8, 18, 0.65);
+}
+
+.ptt-btn {
+  flex: 1;
+  padding: 14px 16px;
+  font-size: 0.96rem;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  border-color: var(--cyan);
+  color: var(--cyan);
+  touch-action: manipulation;
+}
+
+.ptt-btn.recording {
+  border-color: var(--red);
+  color: #fff;
+  background: rgba(255, 77, 109, 0.35);
+  animation: ptt-pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes ptt-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(255, 77, 109, 0.45); }
+  50% { box-shadow: 0 0 0 8px rgba(255, 77, 109, 0); }
+}
+
+.meter-track {
+  width: 100%;
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+
+.meter-fill {
+  width: 0%;
+  height: 100%;
+  background: linear-gradient(90deg, var(--cyan), var(--green));
+  transition: width 60ms linear;
+}
+
+.ptt-meta {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+.speak-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.speak-toggle input {
+  width: auto;
+}

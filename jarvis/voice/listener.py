@@ -5,7 +5,10 @@ from __future__ import annotations
 import io
 import os
 import tempfile
+import threading
 from typing import Optional
+
+from jarvis.voice.audio_receiver import pcm_to_wav_bytes
 
 
 class Listener:
@@ -33,6 +36,7 @@ class Listener:
         self._microphone = None
         self._whisper_model = None
         self._active_stt = "none"
+        self._stt_lock = threading.Lock()
 
         if voice_mode:
             try:
@@ -76,6 +80,41 @@ class Listener:
     @property
     def active_stt(self) -> str:
         return self._active_stt
+
+    def ensure_stt_ready(self) -> str:
+        """Ensure an STT backend is initialized for in-memory audio even without a local mic."""
+        with self._stt_lock:
+            if self._active_stt != "none":
+                return self._active_stt
+            self._init_stt_backend(self.stt_backend, self.whisper_model_name)
+            return self._active_stt
+
+    def transcribe_pcm_bytes(self, pcm_bytes: bytes, sample_rate: int = 16000) -> str:
+        """Transcribe 16-bit signed mono PCM bytes purely in memory (no temp WAV files)."""
+        if not pcm_bytes:
+            return ""
+        self.ensure_stt_ready()
+        lang_code = self.language.split("-")[0] if self.language else "en"
+
+        with self._stt_lock:
+            if self._active_stt == "whisper" and self._whisper_model is not None:
+                wav_stream = io.BytesIO(pcm_to_wav_bytes(pcm_bytes, sample_rate=sample_rate))
+                segments, _ = self._whisper_model.transcribe(
+                    wav_stream,
+                    language=lang_code,
+                    beam_size=5,
+                    vad_filter=True,
+                )
+                return " ".join(seg.text.strip() for seg in segments).strip()
+
+            import speech_recognition as sr  # type: ignore
+
+            recognizer = self._recognizer or sr.Recognizer()
+            audio_data = sr.AudioData(pcm_bytes, sample_rate, 2)
+            try:
+                return recognizer.recognize_google(audio_data, language=self.language).strip()
+            except (sr.UnknownValueError, sr.RequestError):
+                return ""
 
     def listen(self, require_wake_word: bool = False) -> Optional[str]:
         """Capture a command string from mic or stdin. Returns None on EOF/silence."""
